@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>像素小跑者｜2D 無盡跑酷</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111827;color:#f8fafc;font-family:system-ui,"Microsoft JhengHei",sans-serif;display:flex;justify-content:center;padding:22px}
+main{width:min(100%,980px)}h1{text-align:center;margin:0 0 14px;font-size:clamp(22px,4vw,32px)}
+.panel{background:#1f2937;border:1px solid #374151;border-radius:16px;padding:14px;box-shadow:0 12px 35px #0005}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+select,button{border:0;border-radius:9px;padding:10px 13px;font-size:15px;font-weight:700}
+select{background:#f8fafc;color:#111827}button{background:#38bdf8;color:#082f49;cursor:pointer}button:hover{filter:brightness(1.08)}
+.stats{display:flex;gap:16px;font-weight:700}.stats span{color:#fde68a}
+canvas{display:block;width:100%;height:auto;background:#bae6fd;border-radius:10px;image-rendering:pixelated;touch-action:manipulation}
+.help{text-align:center;color:#cbd5e1;font-size:14px;line-height:1.7;margin:12px 0 2px}
+</style>
+</head>
+<body><main>
+<h1>🏃 像素小跑者｜2D 無盡跑酷</h1>
+<div class="panel">
+<div class="toolbar">
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<label for="scene">場景</label>
+<select id="scene"><option value="forest">森林</option><option value="city">夜晚城市</option><option value="desert">沙漠</option><option value="snow">雪地</option></select>
+<button id="start">開始／重新開始</button><button id="pause">暫停</button>
+</div>
+<div class="stats"><div>分數：<span id="score">0</span></div><div>最高：<span id="best">0</span></div></div>
+</div>
+<canvas id="game" width="960" height="480" aria-label="2D 像素跑酷遊戲"></canvas>
+<div class="help">按 <b>空白鍵／↑／W</b> 跳躍，按 <b>P</b> 暫停。手機可點擊畫面或下方跳躍鍵。<br>避開障礙物，盡可能跑得更遠！</div>
+<div style="text-align:center;margin-top:10px"><button id="jump">跳躍</button></div>
+</div></main>
+<script>
+(()=>{
+"use strict";
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const scoreEl=document.getElementById("score"),bestEl=document.getElementById("best");
+const sceneEl=document.getElementById("scene"),startBtn=document.getElementById("start"),pauseBtn=document.getElementById("pause");
+const W=canvas.width,H=canvas.height,ground=390;
+let running=false,paused=false,over=false,score=0,best=Number(localStorage.getItem("pixelDashBest")||0);
+let speed=5,frame=0,spawn=0,obstacles=[],clouds=[],last=0;
+const player={x:135,y:ground-54,w:42,h:54,vy:0,onGround:true};
+bestEl.textContent=best;
+const palettes={
+ forest:{sky:"#9bdcf5",far:"#78b98b",near:"#397b55",ground:"#6b4932",top:"#8bce62",ob:"#b45309"},
+ city:{sky:"#172554",far:"#334155",near:"#1e293b",ground:"#334155",top:"#64748b",ob:"#f97316"},
+ desert:{sky:"#f9c784",far:"#e7a65e",near:"#c77d42",ground:"#a85d32",top:"#e7b85b",ob:"#854d0e"},
+ snow:{sky:"#dbeafe",far:"#bfdbfe",near:"#7dd3fc",ground:"#e5e7eb",top:"#ffffff",ob:"#64748b"}
+};
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
+function drawBackground(){
+ const p=palettes[sceneEl.value];rect(0,0,W,H,p.sky);
+ if(sceneEl.value==="city"){
+  for(let i=0;i<12;i++){let x=((i*105-frame*.35)%(W+120)+W+120)%(W+120)-80;let bh=90+(i*37%120);rect(x,ground-bh,70,bh,p.far);for(let yy=ground-bh+14;yy<ground-10;yy+=22)for(let xx=x+12;xx<x+60;xx+=22)rect(xx,yy,8,10,"#fcd34d")}
+ }else{
+  for(let i=0;i<7;i++){let x=((i*180-frame*.25)%(W+220)+W+220)%(W+220)-100;let h=80+(i*29%65);ctx.fillStyle=p.far;ctx.beginPath();ctx.moveTo(x,ground);ctx.lineTo(x+75,ground-h);ctx.lineTo(x+150,ground);ctx.fill()}
+  if(sceneEl.value==="forest")for(let i=0;i<9;i++){let x=((i*125-frame*.6)%(W+150)+W+150)%(W+150)-60;rect(x+23,ground-75,12,75,"#79502f");rect(x,ground-110,58,52,"#23734b")}
+  if(sceneEl.value==="desert")for(let i=0;i<6;i++){let x=((i*190-frame*.45)%(W+200)+W+200)%(W+200)-80;rect(x,ground-45,10,45,"#28734a");rect(x-12,ground-62,34,16,"#28734a")}
+  if(sceneEl.value==="snow")for(let i=0;i<7;i++){let x=((i*150-frame*.45)%(W+180)+W+180)%(W+180)-60;rect(x+25,ground-80,9,80,"#64748b");rect(x+5,ground-75,50,10,"#64748b");rect(x+13,ground-100,34,10,"#64748b")}
+ }
+ // clouds / stars
+ for(let i=0;i<5;i++){let x=((i*220-frame*.7)%(W+100)+W+100)%(W+100)-50; if(sceneEl.value==="city"){rect(x,55+(i%2)*35,3,3,"#fff");rect(x+12,78,3,3,"#fff")}else{rect(x,65+(i%2)*35,42,10,"#ffffffaa");rect(x+10,55+(i%2)*35,22,10,"#ffffffaa")}}
+ rect(0,ground,W,H-ground,p.ground);rect(0,ground,W,8,p.top);
+ for(let x=-(frame*speed%70);x<W;x+=70)rect(x,ground+42,36,5,sceneEl.value==="snow"?"#94a3b8":"#d6b98c");
+}
+function drawPlayer(){
+ const x=player.x,y=player.y;
+ // shadow
+ rect(x+4,ground-5,38,5,"#0003");
+ // legs animate
+ let step=player.onGround&&running&&!paused&&!over?Math.floor(frame/5)%2:0;
+ rect(x+8,y+38,11,13, "#1e3a8a");rect(x+25,y+38,11,13,"#1e3a8a");
+ if(step){rect(x+4,y+48,16,6,"#172554");rect(x+25,y+45,16,6,"#172554")}
+ else{rect(x+8,y+48,16,6,"#172554");rect(x+22,y+48,16,6,"#172554")}
+ // body, arm
+ rect(x+7,y+15,30,27,"#2563eb");rect(x+1,y+20,9,18,"#f1b98a");rect(x+34,y+19,9,17,"#f1b98a");
+ // head facing right
+ rect(x+9,y,27,23,"#f1b98a");rect(x+8,y-4,27,9,"#4b2e22");rect(x+28,y+8,4,4,"#111827");rect(x+36,y+13,4,3,"#b45309");
+ rect(x+14,y+22,17,3,"#f8fafc");
+}
+function drawObstacle(o){
+ const p=palettes[sceneEl.value];
+ if(o.type===0){rect(o.x,o.y,o.w,o.h,p.ob);rect(o.x+5,o.y+7,o.w-10,6,"#fbbf24")}
+ else{rect(o.x+8,o.y+15,o.w-16,o.h-15,p.ob);rect(o.x,o.y,o.w,18,"#166534");rect(o.x+5,o.y-7,o.w-10,12,"#22c55e")}
+}
+function overlay(title,sub){ctx.fillStyle="#0f172acc";ctx.fillRect(0,0,W,H);ctx.textAlign="center";ctx.fillStyle="#fff";ctx.font="bold 42px system-ui";ctx.fillText(title,W/2,205);ctx.font="20px system-ui";ctx.fillText(sub,W/2,248)}
+function reset(){score=0;speed=5;frame=0;spawn=0;obstacles=[];player.y=ground-player.h;player.vy=0;player.onGround=true;over=false;paused=false;running=true;scoreEl.textContent="0";pauseBtn.textContent="暫停"}
+function jump(){if(!running||paused||over){if(!running||over)reset();return}if(player.onGround){player.vy=-14;player.onGround=false}}
+function end(){running=false;over=true;best=Math.max(best,Math.floor(score));localStorage.setItem("pixelDashBest",best);bestEl.textContent=best}
+function update(){
+ if(!running||paused||over)return;
+ frame++;score+=.12;speed=Math.min(12,5+score/130);scoreEl.textContent=Math.floor(score);
+ player.vy+=.68;player.y+=player.vy;if(player.y>=ground-player.h){player.y=ground-player.h;player.vy=0;player.onGround=true}
+ spawn--;if(spawn<=0){let h=34+Math.random()*25,w=28+Math.random()*18;obstacles.push({x:W+20,y:ground-h,w,h,type:Math.random()<.75?0:1});spawn=65+Math.random()*55-speed*2}
+ obstacles.forEach(o=>o.x-=speed);obstacles=obstacles.filter(o=>o.x+o.w>0);
+ for(const o of obstacles){if(player.x+player.w-7>o.x+4&&player.x+7<o.x+o.w-4&&player.y+player.h-5>o.y+5){end();break}}
+}
+function render(){
+ drawBackground();obstacles.forEach(drawObstacle);drawPlayer();
+ if(!running&&!over)overlay("像素小跑者","按「開始／重新開始」開始遊戲");
+ if(paused)overlay("已暫停","按 P 或「繼續」回到遊戲");
+ if(over)overlay("遊戲結束",`分數：${Math.floor(score)}　最高：${best}　按開始重新挑戰`);
+}
+function loop(t){let dt=Math.min(40,t-last);last=t;if(dt>0)update();render();requestAnimationFrame(loop)}
+startBtn.addEventListener("click",reset);
+pauseBtn.addEventListener("click",()=>{if(over)return;if(!running){reset();return}paused=!paused;pauseBtn.textContent=paused?"繼續":"暫停"});
+document.getElementById("jump").addEventListener("click",jump);
+canvas.addEventListener("pointerdown",jump);
+window.addEventListener("keydown",e=>{if(["Space","ArrowUp","KeyW"].includes(e.code)){e.preventDefault();jump()}if(e.code==="KeyP"){if(running&&!over){paused=!paused;pauseBtn.textContent=paused?"繼續":"暫停"}}});
+sceneEl.addEventListener("change",()=>{render()});
+render();requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
