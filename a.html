@@ -1,1 +1,281 @@
+from pathlib import Path
+
+html = r'''<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小小跑酷家｜3D 無盡跑酷</title>
+<style>
+  :root { --ink:#26344a; --blue:#6daee8; --cream:#fffaf0; --pink:#ff9eaa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; color:var(--ink); background:#eaf5ff; }
+  #game-wrap { position:relative; width:100%; height:100vh; min-height:560px; overflow:hidden; background:linear-gradient(#9bd8ff,#e9f8ff); }
+  #game { position:absolute; inset:0; }
+  canvas { display:block; width:100%; height:100%; }
+  .topbar { position:absolute; z-index:3; top:16px; left:16px; right:16px; display:flex; justify-content:space-between; gap:12px; pointer-events:none; }
+  .pill { background:rgba(255,255,255,.88); border:2px solid rgba(255,255,255,.9); border-radius:18px; padding:10px 16px; font-weight:800; box-shadow:0 5px 18px #52799b22; }
+  #score { font-size:20px; }
+  #hint { font-size:13px; font-weight:600; }
+  .panel { position:absolute; z-index:4; left:50%; top:50%; transform:translate(-50%,-50%); width:min(460px, calc(100% - 30px)); padding:26px; text-align:center; background:rgba(255,255,255,.94); border:3px solid white; border-radius:28px; box-shadow:0 18px 55px #3b638533; }
+  .panel h1 { margin:0 0 8px; font-size:clamp(28px,6vw,42px); color:#426eaa; }
+  .panel p { margin:8px 0 16px; line-height:1.65; color:#5b6c80; }
+  .choices { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin:8px 0 14px; }
+  .choice { border:2px solid #d7e6f5; background:#f7fbff; color:#34465b; border-radius:14px; padding:9px 13px; font:inherit; font-weight:700; cursor:pointer; }
+  .choice.active { border-color:#6daee8; background:#e7f4ff; color:#28669f; }
+  button.primary { border:0; border-radius:16px; background:#6daee8; color:white; padding:13px 30px; font:inherit; font-size:18px; font-weight:900; cursor:pointer; box-shadow:0 5px 0 #4d8cc6; }
+  button.primary:active { transform:translateY(3px); box-shadow:0 2px 0 #4d8cc6; }
+  .small { font-size:12px !important; color:#8190a0 !important; margin-bottom:0 !important; }
+  #gameover { display:none; }
+  #touch-controls { position:absolute; z-index:3; bottom:18px; left:0; right:0; display:flex; justify-content:center; gap:18px; pointer-events:none; }
+  .touch { pointer-events:auto; width:62px; height:54px; border:2px solid #ffffffcc; border-radius:18px; background:#ffffffbb; color:#345; font-size:24px; font-weight:900; box-shadow:0 5px 14px #52799b22; touch-action:manipulation; }
+  @media (min-width:800px) { #touch-controls { opacity:.45; } }
+</style>
+</head>
+<body>
+<div id="game-wrap">
+  <div id="game"></div>
+  <div class="topbar">
+    <div class="pill" id="score">⭐ 分數：0</div>
+    <div class="pill" id="hint">← → 移動　空白鍵跳躍</div>
+  </div>
+  <section class="panel" id="start-panel">
+    <h1>🌈 小小跑酷家</h1>
+    <p>選擇你的跑酷夥伴和冒險場景，準備出發！</p>
+    <b>選擇角色</b>
+    <div class="choices" id="characters">
+      <button class="choice active" data-value="boy">🧒 小男孩</button>
+      <button class="choice" data-value="girl">👧 小女孩</button>
+      <button class="choice" data-value="cat">🐱 小貓咪</button>
+    </div>
+    <b>選擇背景</b>
+    <div class="choices" id="worlds">
+      <button class="choice active" data-value="forest">🌳 森林</button>
+      <button class="choice" data-value="city">🏙️ 城市</button>
+      <button class="choice" data-value="sky">☁️ 天空</button>
+      <button class="choice" data-value="beach">🏖️ 海邊</button>
+    </div>
+    <button class="primary" id="start-btn">開始遊戲</button>
+    <p class="small">電腦：← → 或 A / D 移動，空白鍵跳躍。手機：使用下方按鈕。</p>
+  </section>
+  <section class="panel" id="gameover">
+    <h1>哎呀！撞到了 💫</h1>
+    <p id="final-score">本次分數：0</p>
+    <button class="primary" id="again-btn">再玩一次</button>
+    <button class="choice" id="menu-btn">回到選單</button>
+  </section>
+  <div id="touch-controls">
+    <button class="touch" id="left-btn" aria-label="向左">←</button>
+    <button class="touch" id="jump-btn" aria-label="跳躍">↑</button>
+    <button class="touch" id="right-btn" aria-label="向右">→</button>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(() => {
+  const host = document.getElementById('game');
+  const scoreEl = document.getElementById('score');
+  const startPanel = document.getElementById('start-panel');
+  const overPanel = document.getElementById('gameover');
+  const finalScore = document.getElementById('final-score');
+  let scene, camera, renderer, clock, player, playerParts = [], ground, road;
+  let obstacles = [], scenery = [], laneMarkers = [];
+  let lane = 0, jumpY = 0, jumpVelocity = 0, running = false;
+  let score = 0, spawnTimer = 0, world = 'forest', character = 'boy';
+  let speed = 13, lastTime = 0;
+
+  const laneX = [-2.5, 0, 2.5];
+  const mats = {};
+  function mat(color, roughness=1) { return new THREE.MeshStandardMaterial({color, roughness, flatShading:true}); }
+  function box(w,h,d, material, x=0,y=0,z=0) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), material);
+    m.position.set(x,y,z); m.castShadow = true; m.receiveShadow = true; return m;
+  }
+  function makeTree(x,z, scale=1) {
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.18*scale,.25*scale,1.25*scale,5), mat('#9b6848'));
+    trunk.position.y=.62*scale; g.add(trunk);
+    const leaves = new THREE.Mesh(new THREE.ConeGeometry(.95*scale,1.8*scale,5), mat(world==='forest'?'#55ad78':'#65b98a'));
+    leaves.position.y=1.9*scale; g.add(leaves);
+    g.position.set(x,0,z); scene.add(g); scenery.push(g);
+  }
+  function makeCloud(x,y,z) {
+    const g=new THREE.Group(), white=mat('#ffffff');
+    [[0,0,0,.65],[.55,.12,0,.48],[-.5,.08,0,.42]].forEach(([a,b,c,r])=>{
+      const s=new THREE.Mesh(new THREE.IcosahedronGeometry(r,1),white); s.position.set(a,b,c); g.add(s);
+    });
+    g.position.set(x,y,z); scene.add(g); scenery.push(g);
+  }
+  function buildWorld() {
+    const palettes = {
+      forest:{sky:'#a9ddff', ground:'#8fce8c', road:'#777f88', edge:'#e3f3d8'},
+      city:{sky:'#b9dfff', ground:'#c9d6e2', road:'#626b79', edge:'#eaf2fa'},
+      sky:{sky:'#9bd7ff', ground:'#b8e6ff', road:'#a9b9ca', edge:'#f4fbff'},
+      beach:{sky:'#9ce0ff', ground:'#f2d99a', road:'#b9a98b', edge:'#fff0c8'}
+    };
+    const p=palettes[world]; scene.background=new THREE.Color(p.sky);
+    const hemi=new THREE.HemisphereLight(0xffffff,0x9db8c7,2.0); scene.add(hemi);
+    const sun=new THREE.DirectionalLight(0xffffff,2.0); sun.position.set(-5,12,7); scene.add(sun);
+    const floor=new THREE.Mesh(new THREE.PlaneGeometry(200,200),mat(p.ground)); floor.rotation.x=-Math.PI/2; floor.position.y=-.12; scene.add(floor);
+    road=new THREE.Mesh(new THREE.BoxGeometry(9,.18,180),mat(p.road)); road.position.set(0,-.02,-65); scene.add(road);
+    const edgeMat=mat(p.edge);
+    for(let side of [-1,1]) {
+      const edge=box(.28,.22,180,edgeMat,side*4.65,.02,-65); scene.add(edge);
+    }
+    const dashMat=mat('#ffffff');
+    for(let z=-145;z<20;z+=8) for(let x of [-1.25,1.25]) {
+      const dash=box(.08,.035,3.2,dashMat,x,.09,z); scene.add(dash); laneMarkers.push(dash);
+    }
+    if(world==='forest') {
+      for(let z=-145;z<18;z+=9) { makeTree(-7-(z%3),z,1.1); makeTree(7+(z%4),z-4,.9); }
+    } else if(world==='city') {
+      for(let z=-145;z<18;z+=12) for(let side of [-1,1]) {
+        const h=3+Math.random()*7, b=box(2.8,h,3,mat(['#f5b7a6','#9fc6e8','#c7b8e8'][Math.floor(Math.random()*3)]),side*(7+Math.random()*2),h/2,z);
+        scene.add(b); const roof=box(2.9,.18,3.1,mat('#71849a'),b.position.x,h+.08,z); scene.add(roof);
+      }
+    } else if(world==='sky') {
+      for(let z=-145;z<18;z+=15) { makeCloud(-8,4,z); makeCloud(8,5,z-5); }
+    } else {
+      for(let z=-145;z<18;z+=13) {
+        makeTree(-8,z,1); makeTree(8,z-4,.85);
+        const palm=box(.22,2.2,.22,mat('#a8794c'),-7,1.1,z-3); scene.add(palm);
+      }
+    }
+  }
+  function createPlayer() {
+    player=new THREE.Group(); playerParts=[];
+    const skin=mat(character==='cat'?'#f5c9a2':(character==='girl'?'#f0bd9e':'#e9b58f'));
+    const shirt=mat(character==='girl'?'#f18aa9':(character==='cat'?'#f4a94e':'#68a8e8'));
+    const pants=mat(character==='girl'?'#7f91c9':'#425879');
+    const head=box(.78,.78,.65,character==='cat'?mat('#f5b65c'):skin,0,1.85,0);
+    player.add(head);
+    if(character==='cat') {
+      const earMat=mat('#f5b65c');
+      const e1=new THREE.Mesh(new THREE.ConeGeometry(.2,.42,4),earMat); e1.position.set(-.25,2.42,0); player.add(e1);
+      const e2=e1.clone(); e2.position.x=.25; player.add(e2);
+      const nose=box(.12,.1,.08,mat('#9b6570'),0,1.82,.36); player.add(nose);
+    } else {
+      const hair=box(.82,.24,.68,mat(character==='girl'?'#553b35':'#4b3a32'),0,2.22,-.02); player.add(hair);
+      if(character==='girl') { const pony=box(.22,.48,.22,mat('#553b35'),.48,2.02,-.08); player.add(pony); }
+    }
+    const body=box(.72,.85,.42,shirt,0,1.08,0); player.add(body);
+    const legL=box(.25,.62,.28,pants,-.2,.35,0), legR=box(.25,.62,.28,pants,.2,.35,0);
+    player.add(legL,legR); playerParts.push(legL,legR);
+    const armL=box(.2,.65,.22,skin,-.49,1.1,0), armR=box(.2,.65,.22,skin,.49,1.1,0); player.add(armL,armR); playerParts.push(armL,armR);
+    const eyeMat=mat('#26344a');
+    player.add(box(.09,.11,.04,eyeMat,-.18,1.9,.34),box(.09,.11,.04,eyeMat,.18,1.9,.34));
+    player.position.set(0,0,3); scene.add(player);
+  }
+  function makeObstacle() {
+    const laneIndex=Math.floor(Math.random()*3), type=Math.random()<.5?'block':'cone';
+    const g=new THREE.Group();
+    if(type==='block') {
+      const c=box(1.25,1.25,1.0,mat(['#ff8e8e','#e8b45e','#9c9be8'][Math.floor(Math.random()*3)]),0,.65,0); g.add(c);
+      const stripe=box(1.28,.16,1.02,mat('#fff1d6'),0,.65,0); g.add(stripe);
+    } else {
+      const cone=new THREE.Mesh(new THREE.ConeGeometry(.7,1.5,5),mat('#ff9b70')); cone.position.y=.75; cone.castShadow=true; g.add(cone);
+      const base=box(1.2,.15,1.0,mat('#fff0d8'),0,.08,0); g.add(base);
+    }
+    g.position.set(laneX[laneIndex],0,-95); g.userData={lane:laneIndex}; scene.add(g); obstacles.push(g);
+  }
+  function resetObjects() {
+    obstacles.forEach(o=>scene.remove(o)); obstacles=[];
+  }
+  function init() {
+    scene=new THREE.Scene(); clock=new THREE.Clock();
+    camera=new THREE.PerspectiveCamera(60,host.clientWidth/host.clientHeight,.1,250);
+    camera.position.set(0,5.8,10.5); camera.lookAt(0,1,-5);
+    renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+    renderer.setSize(host.clientWidth,host.clientHeight);
+    renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    host.appendChild(renderer.domElement);
+    buildWorld(); createPlayer();
+    window.addEventListener('resize',resize);
+    animate();
+  }
+  function resize() {
+    if(!camera||!renderer) return;
+    camera.aspect=host.clientWidth/host.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(host.clientWidth,host.clientHeight);
+  }
+  function startGame() {
+    if(!scene) return;
+    resetObjects(); lane=0; jumpY=0; jumpVelocity=0; score=0; speed=13; spawnTimer=.7; running=true;
+    player.position.set(0,0,3); player.rotation.set(0,0,0);
+    scoreEl.textContent='⭐ 分數：0';
+    startPanel.style.display='none'; overPanel.style.display='none';
+    clock.getDelta();
+  }
+  function endGame() {
+    running=false; finalScore.textContent='本次分數：'+Math.floor(score)+' 分';
+    overPanel.style.display='block';
+  }
+  function move(dir) { if(!running) return; lane=Math.max(-1,Math.min(1,lane+dir)); }
+  function jump() { if(running && jumpY<=.01) jumpVelocity=9.2; }
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt=Math.min(clock.getDelta(),.04);
+    if(running) {
+      score+=dt*10; speed=13+Math.min(score/180,7);
+      scoreEl.textContent='⭐ 分數：'+Math.floor(score);
+      player.position.x += (laneX[lane]-player.position.x)*Math.min(1,dt*12);
+      jumpVelocity-=24*dt; jumpY=Math.max(0,jumpY+jumpVelocity*dt);
+      if(jumpY===0) jumpVelocity=0;
+      player.position.y=jumpY;
+      const swing=Math.sin(performance.now()*.014)*.45;
+      playerParts[0].rotation.x=swing; playerParts[1].rotation.x=-swing;
+      playerParts[2].rotation.x=-swing*.7; playerParts[3].rotation.x=swing*.7;
+      spawnTimer-=dt;
+      if(spawnTimer<=0) { makeObstacle(); spawnTimer=Math.max(.75,1.35-Math.min(score/500,.5))+Math.random()*.35; }
+      obstacles.forEach((o,i)=>{
+        o.position.z+=speed*dt;
+        if(o.position.z>12) { scene.remove(o); obstacles.splice(i,1); }
+        const sameLane=Math.abs(player.position.x-laneX[o.userData.lane])<1.05;
+        const close=Math.abs(o.position.z-player.position.z)<1.05;
+        if(sameLane&&close&&jumpY<1.25) endGame();
+      });
+      scenery.forEach(o=>{ o.position.z+=speed*dt*.8; if(o.position.z>20) o.position.z-=160; });
+    }
+    renderer.render(scene,camera);
+  }
+  function selectGroup(id, key) {
+    document.querySelectorAll('#'+id+' .choice').forEach(b=>{
+      b.addEventListener('click',()=>{
+        document.querySelectorAll('#'+id+' .choice').forEach(x=>x.classList.remove('active'));
+        b.classList.add('active'); key(b.dataset.value);
+      });
+    });
+  }
+  selectGroup('characters',v=>character=v);
+  selectGroup('worlds',v=>world=v);
+  document.getElementById('start-btn').addEventListener('click',()=>{
+    // Rebuild the scene so the chosen character and environment are applied.
+    if(scene) {
+      while(scene.children.length) scene.remove(scene.children[0]);
+      scenery=[]; laneMarkers=[]; obstacles=[];
+      buildWorld(); createPlayer();
+    }
+    startGame();
+  });
+  document.getElementById('again-btn').addEventListener('click',startGame);
+  document.getElementById('menu-btn').addEventListener('click',()=>{overPanel.style.display='none';startPanel.style.display='block';});
+  window.addEventListener('keydown',e=>{
+    if(['ArrowLeft','ArrowRight',' ','a','A','d','D'].includes(e.key)) e.preventDefault();
+    if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A') move(-1);
+    if(e.key==='ArrowRight'||e.key==='d'||e.key==='D') move(1);
+    if(e.key===' ') jump();
+    if(e.key==='Enter'&&!running) { if(startPanel.style.display!=='none') document.getElementById('start-btn').click(); else startGame(); }
+  });
+  document.getElementById('left-btn').addEventListener('click',()=>move(-1));
+  document.getElementById('right-btn').addEventListener('click',()=>move(1));
+  document.getElementById('jump-btn').addEventListener('click',jump);
+  init();
+})();
+</script>
+</body>
+</html>'''
+
+path = Path("/mnt/data/3d_endless_runner.html")
+path.write_text(html, encoding="utf-8")
+print(f"Created {path} ({path.stat().st_size} bytes)")
 
